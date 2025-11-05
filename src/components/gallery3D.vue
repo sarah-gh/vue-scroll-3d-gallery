@@ -43,6 +43,17 @@
         <div class="slide-shadow"></div>
       </div>
     </div>
+    
+    <!-- Text Animation Overlay -->
+    <TextAnimate 
+      :total-images="totalSlides"
+      :slide-duration="slideDuration"
+      :images-per-text="imagesPerText"
+      :gallery-total-scroll-distance="totalScrollDistance"
+      :gallery-animation-start-offset="introHeight"
+      :gallery-trigger="containerRef"
+    />
+    
     <div class="slider-progress-indicator">
       <div
         class="progress-bar"
@@ -88,6 +99,7 @@
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
+import TextAnimate from '@/components/TextAnimate.vue';
 
 const props = defineProps({
   items: {
@@ -249,6 +261,11 @@ const props = defineProps({
     type: Number,
     default: 1, // Duration per slide in scroll progress
   },
+  // Text animation configuration
+  imagesPerText: {
+    type: Number,
+    default: null, // If null, will be calculated as totalImages / 3 (default 3 texts)
+  },
 });
 
 gsap.registerPlugin(ScrollTrigger);
@@ -280,6 +297,15 @@ const animationFrameId = ref(null);
 
 const totalSlides = computed(() => props.items.length);
 const totalProgress = computed(() => totalSlides.value * props.slideDuration);
+
+// Calculate images per text if not provided (default: 3 texts)
+const imagesPerText = computed(() => {
+  if (props.imagesPerText !== null) {
+    return props.imagesPerText;
+  }
+  // Default: assume 3 texts, so divide by 3
+  return Math.floor(totalSlides.value / 3);
+});
 
 // Outro text lines
 const outroTextLines = computed(() => [
@@ -1074,6 +1100,7 @@ onUnmounted(() => {
     radial-gradient(circle, rgba(255, 255, 255, 0.4) 1px, transparent 1px);
   background-size: 14px 14px;
   background-position: 0 0;
+  z-index: 20;
 }
 
 .slider-3d-viewport {

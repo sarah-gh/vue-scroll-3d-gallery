@@ -1,41 +1,180 @@
 <template>
-    <!-- Section before the pinned section (optional spacer) -->
-    <section class="h-screen w-full"></section>
-    
-    <!-- Pinned section with horizontal scroll -->
-    <section ref="pinSectionRef" class="text-animate__pin-section h-screen w-full relative overflow-hidden">
-        <div class="text-animate text-white w-full h-full flex items-center justify-center">
+    <!-- Overlay section for text animation (no pin, uses Gallery3D's scroll trigger) -->
+    <div ref="pinSectionRef" class="text-animate__pin-section">
+        <div class="text-animate text-white w-full h-full flex flex-col items-center">
             <div 
-                ref="containerRef"
-                class="text-animate__container w-full"
-                
+                v-for="(textItem, textIndex) in texts" 
+                :key="textIndex"
+                :ref="el => { if (el) textContainerRefs[textIndex] = el }"
+                class="text-animate__text-wrapper w-full"
             >
                 <div 
-                    ref="textContainerRef" 
-                    class="text-animate__text py-[50px] text-[200px] leading-none whitespace-nowrap font-bold"
+                    :ref="el => { if (el) textContainersRefs[textIndex] = el }"
+                    class="text-animate__container w-full"
+                >
+                    <div 
+                        class="text-animate__text text-[200px] leading-none whitespace-nowrap font-bold"
+                        :class="{ 'text-active': activeTextIndex === textIndex }"
                 >
                     <span 
-                        v-for="(char, index) in text" 
-                        :key="index"
-                        :ref="el => { if (el) charRefs[index] = el }"
+                            v-for="(char, charIndex) in textItem" 
+                            :key="`${textIndex}-${charIndex}`"
+                            :ref="el => { 
+                                if (el) {
+                                    const key = `${textIndex}-${charIndex}`;
+                                    if (!charRefs[textIndex]) charRefs[textIndex] = {};
+                                    charRefs[textIndex][charIndex] = el;
+                                }
+                            }"
                         class="text-animate__char"
-                        :style="getTextStyle()"
+                            :style="getTextStyle(textIndex)"
                     >{{ char === ' ' ? '\u00A0' : char }}</span>
+                    </div>
                 </div>
             </div>
         </div>
-    </section>
-    
-    <!-- Section after the pinned section (optional spacer) -->
-    <section class="h-screen w-full"></section>
+    </div>
 </template>
 
 <script setup> 
-import { onMounted, onUnmounted, ref, nextTick } from 'vue';
+import { onMounted, onUnmounted, ref, nextTick, computed } from 'vue';
 import { gsap } from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
-const text = ref('360° INTERIOR AND EXTERIOR VIEWS LED WALL WITH TOUCH SCREEN ON SITE COVER DESIGN AND PREFABRICATION');
+// Props for synchronization with Gallery3D
+const props = defineProps({
+    // Gallery3D configuration
+    totalImages: {
+        type: Number,
+        default: 15, // Total number of images in gallery
+    },
+    slideDuration: {
+        type: Number,
+        default: 1, // Duration per slide in scroll progress (should match Gallery3D)
+    },
+    // Text animation configuration
+    imagesPerText: {
+        type: Number,
+        default: null, // If null, will be calculated as totalImages / texts.length
+    },
+    // Manual speed override (optional)
+    manualScrollSpeeds: {
+        type: Array,
+        default: null, // If provided, will use these speeds instead of calculated ones
+    },
+    // Gallery3D scroll configuration (for synchronization)
+    galleryTotalScrollDistance: {
+        type: Number,
+        default: null, // Total scroll distance from Gallery3D (intro + animation + outro)
+    },
+    galleryAnimationStartOffset: {
+        type: Number,
+        default: 1, // Intro height in viewport heights (default: 1)
+    },
+    // Gallery3D trigger element (optional, for synchronization)
+    galleryTrigger: {
+        type: Object,
+        default: null, // If provided, will use this as trigger instead of pinSectionRef
+    },
+});
+
+// Array of texts to animate sequentially
+const texts = ref([
+    '360° INTERIOR AND EXTERIOR VIEWS LED WALL WITH TOUCH SCREEN ON SITE COVER DESIGN AND PREFABRICATION',
+    'SECOND TEXT ANIMATION WITH HORIZONTAL SCROLL EFFECT AND 3D TRANSFORM',
+    'THIRD TEXT ANIMATION SEQUENTIAL SCROLLING WITH CONCAVE EFFECT'
+]);
+
+// Calculate images per text if not provided
+const imagesPerText = computed(() => {
+    if (props.imagesPerText !== null) {
+        return props.imagesPerText;
+    }
+    return Math.floor(props.totalImages / texts.value.length);
+});
+
+/**
+ * Calculate scroll speed for a text based on its scroll distance and target duration
+ * 
+ * FORMULA FOR CALCULATING SCROLL SPEED:
+ * ======================================
+ * 
+ * speed = (actualScrollDistance / viewportHeight) / (imagesPerText * slideDuration)
+ * 
+ * Where:
+ * - actualScrollDistance: The actual horizontal scroll distance of the text (in pixels)
+ * - viewportHeight: Height of the viewport (window.innerHeight)
+ * - imagesPerText: Number of images this text should animate with
+ * - slideDuration: Duration per slide in scroll progress units (from Gallery3D)
+ * 
+ * EXPLANATION:
+ * ============
+ * 
+ * 1. We want each text to animate for exactly (imagesPerText * slideDuration) progress units
+ * 2. The effective scroll distance = actualScrollDistance / speed
+ * 3. We want: effectiveDistance = imagesPerText * slideDuration
+ * 4. Therefore: actualScrollDistance / speed = imagesPerText * slideDuration
+ * 5. Solving for speed: speed = actualScrollDistance / (imagesPerText * slideDuration)
+ * 
+ * EXAMPLE:
+ * ========
+ * 
+ * If you have:
+ * - 15 images total
+ * - 3 texts
+ * - slideDuration = 1
+ * - imagesPerText = 5 (15 / 3 = 5)
+ * - actualScrollDistance = 3000px
+ * - viewportHeight = 1000px
+ * 
+ * Then:
+ * - scrollDistanceInProgressUnits = 3000 / 1000 = 3
+ * - targetDuration = 5 * 1 = 5
+ * - speed = 3 / 5 = 0.6
+ * 
+ * This means the text will move at 0.6x speed, making it take 5 progress units
+ * (same as 5 images) to complete its animation.
+ * 
+ * TO CHANGE THE RATIO:
+ * ====================
+ * 
+ * If you want a text to animate with 4 images instead of 5:
+ * - Set imagesPerText = 4
+ * - The speed will automatically adjust
+ * 
+ * If you want a text to animate with 6 images:
+ * - Set imagesPerText = 6
+ * - The speed will automatically adjust
+ * 
+ * @param {number} actualScrollDistance - The actual scroll distance of the text (in pixels)
+ * @param {number} imagesPerText - Number of images this text should animate with
+ * @param {number} slideDuration - Duration per slide in scroll progress
+ * @returns {number} The calculated scroll speed
+ */
+const calculateScrollSpeed = (actualScrollDistance, imagesPerText, slideDuration) => {
+    if (actualScrollDistance <= 0) return 1.0;
+    
+    // Target duration in scroll progress units
+    const targetDuration = imagesPerText * slideDuration;
+    
+    // Convert scroll distance to scroll progress units (assuming 1 viewport height = 1 progress unit)
+    // In TextAnimate, scroll distance is in pixels, but we need to convert it to progress units
+    // For now, we'll use a conversion factor: 1 viewport height = window.innerHeight pixels
+    const viewportHeight = window.innerHeight;
+    const scrollDistanceInProgressUnits = actualScrollDistance / viewportHeight;
+    
+    // Calculate speed: we want effectiveDistance = targetDuration
+    // effectiveDistance = actualScrollDistance / speed
+    // So: actualScrollDistance / speed = targetDuration
+    // Therefore: speed = actualScrollDistance / targetDuration
+    const speed = scrollDistanceInProgressUnits / targetDuration;
+    
+    return speed;
+};
+
+// Array of scroll speeds for each text (will be calculated automatically)
+const scrollSpeeds = ref([]);
+
 gsap.registerPlugin(ScrollTrigger);
 
 // ===== تنظیمات شدت افکت مقعر =====
@@ -51,44 +190,45 @@ const CONCAVE_CONFIG = {
   edgeScale: 1.0,                // مقیاس کاراکترهای کناری: معمولاً 1.0
 };
 
-const textContainerRef = ref(null);
-const containerRef = ref(null);
+const textContainerRefs = ref([]); // Array of refs for each text wrapper
+const textContainersRefs = ref([]); // Array of refs for each text container
 const pinSectionRef = ref(null);
-const charRefs = ref([]);
+const charRefs = ref([]); // Object: { textIndex: { charIndex: element } }
 const updateTrigger = ref(0); // Reactive trigger to force style recalculation
-let scrollTriggerInstance = null;
+const activeTextIndex = ref(-1); // Index of currently active text (-1 means none)
+let scrollTriggerInstances = []; // Array of ScrollTrigger instances for each text
 let resizeTimeout = null;
-let updateAnimationFrame = null;
-let lastUpdateTime = 0;
-const UPDATE_THROTTLE = 16; // ~60fps (milliseconds between updates)
 
-// Momentum/inertia variables
-let scrollProxy = { x: 0 }; // Proxy object for smooth interpolation
-let quickToX = null; // GSAP quickTo function for momentum
-let momentumUpdateFrame = null;
-let isScrolling = false;
-let lastScrollTime = 0;
+// Momentum/inertia variables for each text
+let scrollProxy = []; // Array of proxy objects for smooth interpolation
+let quickToX = []; // Array of GSAP quickTo functions for momentum
+let momentumUpdateFrame = []; // Array of animation frame IDs
+let isScrolling = []; // Array of scrolling states
+let lastScrollTime = []; // Array of last scroll times
 const MOMENTUM_DECAY = 0.92; // Decay factor for momentum after scroll stops
 const MIN_VELOCITY = 0.5; // Minimum velocity to continue momentum
 
-// Calculate horizontal scroll distance
-const calculateScrollDistance = () => {
-    if (!textContainerRef.value) return 0;
-    const scrollWidth = textContainerRef.value.scrollWidth;
+// Calculate horizontal scroll distance for a specific text
+const calculateScrollDistance = (textIndex) => {
+    if (!textContainersRefs.value[textIndex]) return 0;
+    const textElement = textContainersRefs.value[textIndex].querySelector('.text-animate__text');
+    if (!textElement) return 0;
+    const scrollWidth = textElement.scrollWidth;
     const viewportWidth = window.innerWidth;
     const distance = scrollWidth - viewportWidth;
     return Math.max(0, distance);
 };
 
-// Update character styles during scroll
-const updateCharacterStyles = () => {
-    if (!charRefs.value.length || !textContainerRef.value) return;
+// Update character styles during scroll for a specific text
+const updateCharacterStyles = (textIndex) => {
+    if (!charRefs.value[textIndex]) return;
     
     const viewportWidth = window.innerWidth;
     const viewportCenter = viewportWidth / 2;
     
     // Update each character's style based on its current position
-    charRefs.value.forEach((charEl) => {
+    Object.keys(charRefs.value[textIndex]).forEach((charIndex) => {
+        const charEl = charRefs.value[textIndex][charIndex];
         if (!charEl) return;
         
         const charRect = charEl.getBoundingClientRect();
@@ -135,167 +275,283 @@ const updateCharacterStyles = () => {
     });
 };
 
-// Throttled update function for performance
-const throttledUpdateStyles = () => {
-    const now = performance.now();
-    
-    if (now - lastUpdateTime >= UPDATE_THROTTLE) {
-        updateCharacterStyles();
-        lastUpdateTime = now;
-        updateAnimationFrame = null;
-    } else {
-        if (!updateAnimationFrame) {
-            updateAnimationFrame = requestAnimationFrame(() => {
-                throttledUpdateStyles();
-            });
-        }
-    }
+// Update all texts' character styles
+const updateAllCharacterStyles = () => {
+    texts.value.forEach((_, textIndex) => {
+        updateCharacterStyles(textIndex);
+    });
 };
 
+
 // Momentum update loop - smooth interpolation between scroll position and target
-const updateMomentum = () => {
-    if (!containerRef.value || !quickToX) return;
+const updateMomentum = (textIndex) => {
+    if (!textContainersRefs.value[textIndex] || !quickToX[textIndex]) return;
     
     const now = performance.now();
-    const timeSinceLastScroll = now - lastScrollTime;
+    const timeSinceLastScroll = now - lastScrollTime[textIndex];
     
     // Get current container position
-    const currentX = gsap.getProperty(containerRef.value, 'x') || 0;
+    const currentX = gsap.getProperty(textContainersRefs.value[textIndex], 'x') || 0;
     
     // If user stopped scrolling, apply momentum decay
-    if (!isScrolling && timeSinceLastScroll > 50) {
+    if (!isScrolling[textIndex] && timeSinceLastScroll > 50) {
         // Calculate distance to target
-        const distanceToTarget = scrollProxy.x - currentX;
+        const distanceToTarget = scrollProxy[textIndex].x - currentX;
         
         // Apply momentum decay - gradually reduce distance
         if (Math.abs(distanceToTarget) > MIN_VELOCITY) {
             // Continue moving toward target with decay
-            scrollProxy.x = currentX + (distanceToTarget * MOMENTUM_DECAY);
+            scrollProxy[textIndex].x = currentX + (distanceToTarget * MOMENTUM_DECAY);
         } else {
             // Close enough - snap to target and stop
-            scrollProxy.x = currentX;
-            quickToX(scrollProxy.x);
-            momentumUpdateFrame = null;
+            scrollProxy[textIndex].x = currentX;
+            quickToX[textIndex](scrollProxy[textIndex].x);
+            momentumUpdateFrame[textIndex] = null;
             return;
         }
     }
     
     // Update container position using quickTo for smooth interpolation
     // quickTo will smoothly animate toward scrollProxy.x
-    quickToX(scrollProxy.x);
+    quickToX[textIndex](scrollProxy[textIndex].x);
     
-    // Update character styles
-    throttledUpdateStyles();
+    // Update character styles for this text
+    updateCharacterStyles(textIndex);
     
     // Continue momentum loop
-    momentumUpdateFrame = requestAnimationFrame(updateMomentum);
+    momentumUpdateFrame[textIndex] = requestAnimationFrame(() => updateMomentum(textIndex));
 };
 
-// Setup ScrollTrigger animation with momentum/inertia
+// Setup ScrollTrigger animation with momentum/inertia for sequential texts
 const setupScrollTrigger = () => {
-    if (!containerRef.value || !pinSectionRef.value || !textContainerRef.value) return;
+    if (!pinSectionRef.value || textContainersRefs.value.length === 0) return;
     
-    // Clean up existing ScrollTrigger if any
-    if (scrollTriggerInstance) {
-        scrollTriggerInstance.kill();
-        scrollTriggerInstance = null;
+    // Clean up existing ScrollTriggers
+    scrollTriggerInstances.forEach(instance => {
+        if (instance) instance.kill();
+    });
+    scrollTriggerInstances = [];
+    
+    // Stop all momentum loops
+    momentumUpdateFrame.forEach(frame => {
+        if (frame) cancelAnimationFrame(frame);
+    });
+    momentumUpdateFrame = [];
+    
+    // Initialize arrays for each text
+    const scrollDistances = []; // Actual scroll distance for each text
+    const effectiveScrollDistances = []; // Effective distance considering speed (for timeline)
+    let totalScrollDistance = 0;
+    
+    // Calculate scroll speeds if not provided manually
+    if (props.manualScrollSpeeds === null || props.manualScrollSpeeds.length === 0) {
+        // Calculate speeds for each text based on gallery configuration
+        scrollSpeeds.value = [];
+        texts.value.forEach((_, textIndex) => {
+            const distance = calculateScrollDistance(textIndex);
+            if (distance > 0) {
+                const speed = calculateScrollSpeed(distance, imagesPerText.value, props.slideDuration);
+                scrollSpeeds.value[textIndex] = speed;
+            } else {
+                scrollSpeeds.value[textIndex] = 1.0;
+            }
+        });
+    } else {
+        // Use manually provided speeds
+        scrollSpeeds.value = props.manualScrollSpeeds;
     }
     
-    // Stop momentum loop if running
-    if (momentumUpdateFrame) {
-        cancelAnimationFrame(momentumUpdateFrame);
-        momentumUpdateFrame = null;
-    }
+    // Calculate scroll distance for each text and initialize arrays
+    texts.value.forEach((_, textIndex) => {
+        const distance = calculateScrollDistance(textIndex);
+        scrollDistances.push(distance);
+        
+        // Get scroll speed for this text (default to 1.0 if not set)
+        const speed = scrollSpeeds.value[textIndex] || 1.0;
+        
+        // Effective distance is the actual distance divided by speed
+        // Higher speed = less effective distance = faster animation
+        // Lower speed = more effective distance = slower animation
+        const effectiveDistance = distance / speed;
+        effectiveScrollDistances.push(effectiveDistance);
+        totalScrollDistance += effectiveDistance;
+        
+        // Initialize arrays for this text
+        scrollProxy[textIndex] = { x: 0 };
+        quickToX[textIndex] = null;
+        momentumUpdateFrame[textIndex] = null;
+        isScrolling[textIndex] = false;
+        lastScrollTime[textIndex] = 0;
+        
+        // Reset container position
+        if (textContainersRefs.value[textIndex]) {
+            gsap.set(textContainersRefs.value[textIndex], { x: 0 });
+        }
+    });
     
-    // Calculate horizontal scroll distance
-    const scrollDistance = calculateScrollDistance();
-    
-    if (scrollDistance <= 0) {
+    if (totalScrollDistance <= 0) {
         // No need to scroll if content fits in viewport
         return;
     }
     
-    // Reset container position and proxy
-    gsap.set(containerRef.value, { x: 0 });
-    scrollProxy.x = 0;
-    isScrolling = false;
-    
-    // Create quickTo function for smooth momentum interpolation
-    // Lower duration = more responsive, higher = more momentum
-    quickToX = gsap.quickTo(containerRef.value, 'x', {
+    // Create quickTo functions for each text
+    texts.value.forEach((_, textIndex) => {
+        if (textContainersRefs.value[textIndex]) {
+            quickToX[textIndex] = gsap.quickTo(textContainersRefs.value[textIndex], 'x', {
         duration: 0.3,
         ease: 'power1.out',
         force3D: true
     });
+        }
+    });
     
-    // Create GSAP timeline for horizontal scroll
-    // Use scrub: 1 for smooth interpolation (value between 0.5-3, higher = more smoothing)
-    const tl = gsap.timeline({
+    // Calculate total scroll distance for synchronization with Gallery3D
+    // If galleryTotalScrollDistance is provided, use it; otherwise use calculated totalScrollDistance
+    const galleryTotalProgress = props.totalImages * props.slideDuration;
+    const galleryTotalDistance = props.galleryTotalScrollDistance || 
+        (props.galleryAnimationStartOffset + galleryTotalProgress + 1); // intro + animation + outro
+    const textAnimationStartOffset = props.galleryAnimationStartOffset || 1;
+    
+    // Create ScrollTrigger for the entire section
+    // Find Gallery3D's wrapper element to use as trigger
+    // Gallery3D uses .slider-3d-wrapper as root, but we need to find the pinned container
+    // The container is .slider-3d-container which is pinned
+    let triggerElement = props.galleryTrigger;
+    
+    if (!triggerElement) {
+        // Try to find Gallery3D's container element
+        const galleryContainer = document.querySelector('.slider-3d-container');
+        if (galleryContainer) {
+            triggerElement = galleryContainer;
+        } else {
+            // Fallback to our own element
+            triggerElement = pinSectionRef.value;
+        }
+    }
+    
+    const shouldPin = false; // Never pin when syncing with Gallery3D
+    
+    const masterTL = gsap.timeline({
         scrollTrigger: {
-            trigger: pinSectionRef.value,
-            pin: true,
-            scrub: 1, // Smooth scrubbing with slight delay for inertia feel
+            trigger: triggerElement,
+            pin: shouldPin,
+            scrub: 1,
             start: 'top top',
-            end: () => `+=${scrollDistance}`,
+            end: () => `+=${window.innerHeight * galleryTotalDistance}`,
             invalidateOnRefresh: true,
             onUpdate: (self) => {
-                // Mark that user is actively scrolling
-                isScrolling = true;
-                lastScrollTime = performance.now();
+                // Calculate overall progress (0 to galleryTotalDistance)
+                const rawProgress = self.progress * galleryTotalDistance;
                 
-                // Calculate target position based on scroll progress
-                const progress = self.progress;
-                const targetX = -progress * scrollDistance;
+                // Calculate animation progress (subtract intro offset)
+                // Animation starts after intro section
+                let animationProgress = rawProgress - textAnimationStartOffset;
+                if (animationProgress < 0) animationProgress = 0;
+                if (animationProgress > galleryTotalProgress) animationProgress = galleryTotalProgress;
                 
-                // Update proxy directly - quickTo will handle smooth interpolation
-                scrollProxy.x = targetX;
+                // Normalize animation progress to 0-1 range for text animation
+                const overallProgress = animationProgress / galleryTotalProgress;
+                
+                let accumulatedEffectiveDistance = 0;
+                
+                // Determine which text should be animating and update it
+                texts.value.forEach((_, textIndex) => {
+                    const speed = scrollSpeeds.value[textIndex] || 1.0;
+                    const actualDistance = scrollDistances[textIndex];
+                    const effectiveDistance = effectiveScrollDistances[textIndex];
+                    
+                    // Calculate total effective distance for normalization
+                    const totalEffectiveDistance = effectiveScrollDistances.reduce((sum, d) => sum + d, 0);
+                    
+                    const textStart = accumulatedEffectiveDistance / totalEffectiveDistance;
+                    const textEnd = (accumulatedEffectiveDistance + effectiveDistance) / totalEffectiveDistance;
+                    
+                    if (overallProgress >= textStart && overallProgress <= textEnd) {
+                        // This text is currently animating
+                        activeTextIndex.value = textIndex; // Mark as active
+                        
+                        // Calculate progress within this text's range (0 to 1)
+                        const textProgress = (overallProgress - textStart) / (textEnd - textStart);
+                        
+                        // Apply speed to progress: higher speed means faster movement
+                        // The actual distance is always the same, but we move through it faster/slower
+                        const speedAdjustedProgress = textProgress * speed;
+                        const clampedProgress = Math.min(speedAdjustedProgress, 1.0); // Clamp to 1.0
+                        
+                        const targetX = -clampedProgress * actualDistance;
+                        
+                        scrollProxy[textIndex].x = targetX;
+                        isScrolling[textIndex] = true;
+                        lastScrollTime[textIndex] = performance.now();
                 
                 // Start momentum loop if not already running
-                if (!momentumUpdateFrame) {
-                    momentumUpdateFrame = requestAnimationFrame(updateMomentum);
-                }
+                        if (!momentumUpdateFrame[textIndex]) {
+                            momentumUpdateFrame[textIndex] = requestAnimationFrame(() => updateMomentum(textIndex));
+                        }
+                    } else if (overallProgress > textEnd) {
+                        // This text has finished - set to final position
+                        if (activeTextIndex.value === textIndex) {
+                            activeTextIndex.value = -1; // Clear active state
+                        }
+                        scrollProxy[textIndex].x = -actualDistance;
+                        isScrolling[textIndex] = false;
+                    } else {
+                        // This text hasn't started yet - keep at 0
+                        if (activeTextIndex.value === textIndex) {
+                            activeTextIndex.value = -1; // Clear active state
+                        }
+                        scrollProxy[textIndex].x = 0;
+                        isScrolling[textIndex] = false;
+                    }
+                    
+                    // Update character styles for all texts
+                    updateCharacterStyles(textIndex);
+                    
+                    accumulatedEffectiveDistance += effectiveDistance;
+                });
             },
             onEnter: () => {
                 // Initial style update when entering the trigger
-                isScrolling = true;
-                lastScrollTime = performance.now();
-                updateCharacterStyles();
+                activeTextIndex.value = -1; // Reset active text
+                updateAllCharacterStyles();
             },
             onLeave: () => {
                 // Final style update when leaving the trigger
-                isScrolling = false;
-                updateCharacterStyles();
+                activeTextIndex.value = -1; // Clear active text
+                texts.value.forEach((_, textIndex) => {
+                    isScrolling[textIndex] = false;
+                });
+                updateAllCharacterStyles();
             },
             onLeaveBack: () => {
                 // User scrolled back before the trigger
-                isScrolling = false;
-                updateCharacterStyles();
+                activeTextIndex.value = -1; // Clear active text
+                texts.value.forEach((_, textIndex) => {
+                    isScrolling[textIndex] = false;
+                });
+                updateAllCharacterStyles();
             },
             onEnterBack: () => {
                 // User scrolled back into the trigger
-                isScrolling = true;
-                lastScrollTime = performance.now();
-                updateCharacterStyles();
+                activeTextIndex.value = -1; // Reset active text
+                updateAllCharacterStyles();
             }
         }
     });
     
-    // Animate container horizontally (this provides the base animation)
-    // The actual movement will be controlled by momentum system
-    tl.to(scrollProxy, {
-        x: -scrollDistance,
-        ease: 'none'
+    // Store ScrollTrigger instance
+    scrollTriggerInstances.push(masterTL.scrollTrigger);
+    
+    // Start momentum loops for all texts (they'll only run when active)
+    texts.value.forEach((_, textIndex) => {
+        if (scrollDistances[textIndex] > 0) {
+            momentumUpdateFrame[textIndex] = requestAnimationFrame(() => updateMomentum(textIndex));
+        }
     });
-    
-    // Store ScrollTrigger instance for cleanup
-    scrollTriggerInstance = tl.scrollTrigger;
-    
-    // Start momentum loop
-    momentumUpdateFrame = requestAnimationFrame(updateMomentum);
     
     // Initial style update
     nextTick(() => {
-        updateCharacterStyles();
+        updateAllCharacterStyles();
     });
     
     // Refresh ScrollTrigger to ensure proper calculations
@@ -319,7 +575,7 @@ const handleResize = () => {
         // Re-setup ScrollTrigger to recalculate distances
         setupScrollTrigger();
         // Update character styles after resize
-        updateCharacterStyles();
+        updateAllCharacterStyles();
         resizeTimeout = null;
     }, 150);
 };
@@ -332,7 +588,7 @@ onMounted(async () => {
         // Setup ScrollTrigger after DOM is ready
         setupScrollTrigger();
         // Initial character style update
-        updateCharacterStyles();
+        updateAllCharacterStyles();
     }, 100);
     
     // Add resize listener
@@ -343,16 +599,11 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-    // Cancel any pending animation frames
-    if (updateAnimationFrame) {
-        cancelAnimationFrame(updateAnimationFrame);
-        updateAnimationFrame = null;
-    }
-    
-    if (momentumUpdateFrame) {
-        cancelAnimationFrame(momentumUpdateFrame);
-        momentumUpdateFrame = null;
-    }
+    // Cancel all momentum loops
+    momentumUpdateFrame.forEach(frame => {
+        if (frame) cancelAnimationFrame(frame);
+    });
+    momentumUpdateFrame = [];
     
     // Clear resize timeout
     if (resizeTimeout) {
@@ -364,11 +615,11 @@ onUnmounted(() => {
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('load', handleLoad);
     
-    // Clean up ScrollTrigger
-    if (scrollTriggerInstance) {
-        scrollTriggerInstance.kill();
-        scrollTriggerInstance = null;
-    }
+    // Clean up all ScrollTriggers
+    scrollTriggerInstances.forEach(instance => {
+        if (instance) instance.kill();
+    });
+    scrollTriggerInstances = [];
     
     // Kill all ScrollTriggers created by this component (safety measure)
     ScrollTrigger.getAll().forEach(trigger => {
@@ -378,21 +629,27 @@ onUnmounted(() => {
     });
     
     // Reset momentum variables
-    quickToX = null;
-    scrollProxy.x = 0;
-    isScrolling = false;
+    quickToX = [];
+    scrollProxy = [];
+    isScrolling = [];
+    lastScrollTime = [];
 });
 
-const getTextStyle = () => {
+const getTextStyle = (textIndex) => {
   // Access updateTrigger to make this function reactive
   updateTrigger.value; // This makes the function reactive to resize events
+  
+  // Determine color based on active state
+  // Active text: white, inactive text: gray
+  const isActive = activeTextIndex.value === textIndex;
+  const textColor = isActive ? 'rgba(255, 255, 255, 1)' : 'rgba(128, 128, 128, 0.5)';
   
   // Initial/default styles - these will be updated dynamically during scroll
   // The actual styles are now applied via GSAP in updateCharacterStyles()
   // Keep scale at 1.0 to maintain consistent character size
   return {
     transform: 'translate3d(0, 0, 0) rotateY(0deg) scale(1)',
-    color: 'rgba(255, 255, 255, 1)',
+    color: textColor,
     transition: 'none', // Remove transition for smoother GSAP-controlled updates
     display: 'inline-block',
     transformOrigin: 'center center',
@@ -405,11 +662,24 @@ const getTextStyle = () => {
 <style scoped>
 .text-animate {
   position: relative;
-  background: #000;
+  background: transparent;
+}
+
+.text-animate__text {
+  transition: color 0.3s ease;
 }
 
 .text-animate__pin-section {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .text-animate__container {
@@ -418,6 +688,17 @@ const getTextStyle = () => {
   transform-style: preserve-3d;
   /* perspective: 1000px; */
   will-change: transform;
+}
+
+.text-animate__text-wrapper {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  line-height: 1;
 }
 
 .text-animate__text {
